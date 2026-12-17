@@ -117,6 +117,9 @@ async function abrirVisita(id, aba = 'dados') {
   limparURLs();
   estado.visita = await DB.getVisita(id);
   estado.midias = await DB.midiasDaVisita(id);
+  // visitas antigas/importadas: calcula fazenda e talhão pelo GPS uma vez
+  for (const m of estado.midias) if (m.gps && !m.local) { m.local = GEO.localizar(m.gps.lat, m.gps.lng); await DB.putMidia(m); }
+  if (estado.visita.gps && !estado.visita.gpsLocal) { estado.visita.gpsLocal = GEO.localizar(estado.visita.gps.lat, estado.visita.gps.lng); await DB.putVisita(estado.visita); }
   estado.anterior = await visitaAnterior(estado.visita);
   estado.tela = 'visita'; estado.aba = aba;
   renderVisita();
@@ -154,7 +157,7 @@ async function renderInicio() {
       <label for="cfgResp">Responsável pela visita (sai no PDF)</label>
       <input type="text" id="cfgResp" value="${esc(config.responsavel)}">
     </div>
-    <div class="mini" style="text-align:center;margin-top:16px">Visitas Técnicas v1 · dados guardados só neste aparelho</div>`;
+    <div class="mini" style="text-align:center;margin-top:16px">Visitas Técnicas v2 · dados guardados só neste aparelho</div>`;
 
   $('#bNova').onclick = async () => { const v = novaVisita(); await DB.putVisita(v); abrirVisita(v.id); };
   app.querySelectorAll('.chip').forEach(b => b.onclick = () => { estado.filtro = b.dataset.f; renderInicio(); });
@@ -174,7 +177,13 @@ function renderVisita() {
   const fotos = estado.midias.filter(m => m.tipo === 'foto').length;
   const auds = estado.midias.filter(m => m.tipo === 'audio').length;
   const extra = { fotos: fotos ? ` (${fotos})` : '', audios: auds ? ` (${auds})` : '', acoes: v.acoes.length ? ` (${v.acoes.length})` : '' };
-  app.innerHTML = `<nav class="tabs">${ABAS.map(([k, n]) => `<button class="tab ${estado.aba === k ? 'on' : ''}" data-a="${k}">${n}${extra[k] || ''}</button>`).join('')}</nav><section id="corpo"></section>`;
+  const div = divergencias(v);
+  app.innerHTML = `<nav class="tabs">${ABAS.map(([k, n]) => `<button class="tab ${estado.aba === k ? 'on' : ''}" data-a="${k}">${n}${extra[k] || ''}</button>`).join('')}</nav>
+    ${div.length ? `<div class="aviso">⚠️ O GPS indica <b>${esc(div.join(', '))}</b>, mas a visita está como <b>${esc(v.fazenda)}</b>.
+      ${div.length === 1 ? `<button class="btn peq" id="bTrocaFaz">Mudar para ${esc(div[0])}</button>` : ''}</div>` : ''}
+    <datalist id="dlTalhoes">${GEO.talhoesDa(v.fazenda).map(t => `<option value="${esc(t)}">`).join('')}</datalist>
+    <section id="corpo"></section>`;
+  if ($('#bTrocaFaz')) $('#bTrocaFaz').onclick = async () => { v.fazenda = div[0]; await salvarAgora(); estado.anterior = await visitaAnterior(v); renderVisita(); };
   app.querySelectorAll('.tab').forEach(b => b.onclick = async () => { await salvarAgora(); estado.aba = b.dataset.a; renderVisita(); window.scrollTo(0, 0); });
   const corpo = $('#corpo');
   ({ dados: abaDados, checklist: abaChecklist, fotos: abaFotos, audios: abaAudios, acoes: abaAcoes, pdf: abaPdf })[estado.aba](corpo, v);
@@ -191,13 +200,13 @@ function abaDados(c, v) {
     <label>Fazenda</label>
     <div class="chips" style="flex-wrap:wrap">${FAZENDAS.map(f => `<button class="chip ${v.fazenda === f ? 'on' : ''}" data-f="${esc(f)}">${esc(f)}</button>`).join('')}</div>
     <label for="fData">Data e hora</label><input type="datetime-local" id="fData" value="${esc(v.data)}">
-    <label for="fTalhao">Talhão / setor (opcional)</label><input type="text" id="fTalhao" value="${esc(v.talhao)}" placeholder="Ex.: T12, setor 3">
+    <label for="fTalhao">Talhão / setor (opcional)</label><input type="text" id="fTalhao" list="dlTalhoes" value="${esc(v.talhao)}" placeholder="Toque para escolher ou use o GPS">
     <label for="fPart">Participantes</label><input type="text" id="fPart" value="${esc(v.participantes)}" placeholder="Nomes, separados por vírgula">
     <label for="fObj">Objetivo da visita</label><input type="text" id="fObj" value="${esc(v.objetivo)}" placeholder="Ex.: acompanhamento mensal">
   </div>
   <div class="card">
     <h3>Localização</h3>
-    <div class="mini" id="gpsTxt">${v.gps ? `GPS da visita: ${v.gps.lat}, ${v.gps.lng} (±${v.gps.acc} m)` : 'GPS da visita não registrado.'}</div>
+    <div class="mini" id="gpsTxt">${v.gps ? `GPS da visita: ${v.gps.lat}, ${v.gps.lng} (±${v.gps.acc} m)${v.gpsLocal ? ' · ' + esc(v.gpsLocal.fazenda ? v.gpsLocal.fazenda + ' – ' : '') + esc(v.gpsLocal.texto) : ''}` : 'GPS da visita não registrado.'}</div>
     <button class="btn sec" id="bGps">📍 Registrar GPS da visita</button>
     <label style="display:flex;align-items:center;gap:10px;font-weight:600"><input type="checkbox" id="fGpsFotos" ${v.gpsFotos ? 'checked' : ''} style="width:26px;height:26px"> Gravar GPS em cada foto</label>
   </div>
@@ -217,8 +226,10 @@ function abaDados(c, v) {
     $('#gpsTxt').textContent = 'Buscando GPS...';
     const g = await pegarGPS(15000);
     if (!g) { $('#gpsTxt').textContent = 'Não foi possível pegar o GPS (verifique a permissão de localização).'; return; }
-    v.gps = g; await salvarAgora();
-    $('#gpsTxt').textContent = `GPS da visita: ${g.lat}, ${g.lng} (±${g.acc} m)`;
+    v.gps = g; v.gpsLocal = GEO.localizar(g.lat, g.lng);
+    if (!v.fazenda && v.gpsLocal.fazenda) v.fazenda = v.gpsLocal.fazenda;
+    if (!v.talhao.trim() && v.gpsLocal.tipo === 'talhao' && v.gpsLocal.fazenda === v.fazenda) v.talhao = v.gpsLocal.talhao;
+    await salvarAgora(); estado.anterior = await visitaAnterior(v); renderVisita();
   };
   if ($('#bAnt')) $('#bAnt').onclick = async () => { await salvarAgora(); abrirVisita(estado.anterior.id); };
   $('#bIrCheck').onclick = () => { estado.aba = 'checklist'; renderVisita(); window.scrollTo(0, 0); };
@@ -242,7 +253,7 @@ function abaChecklist(c, v) {
           <div class="status">${Object.entries(STATUS).map(([k, n]) => `<button class="st ${k} ${i.status === k ? 'on' : ''}" data-s="${k}">${n}</button>`).join('')}</div>
           ${a ? `<div class="anterior">Visita anterior (${fmtData(ant.data)}): <b>${STATUS[a.status]}</b>${a.obs ? ' – ' + esc(a.obs) : ''}</div>` : ''}
           <textarea class="obs" placeholder="Observação">${esc(i.obs)}</textarea>
-          <input type="text" class="tal" value="${esc(i.talhao)}" placeholder="Talhão / setor deste item (opcional)" style="margin-top:6px;font-size:16px;padding:10px">
+          <input type="text" class="tal" list="dlTalhoes" value="${esc(i.talhao)}" placeholder="Talhão deste item (preenche pela foto)" style="margin-top:6px;font-size:16px;padding:10px">
           <div><button class="btn sec peq foto">📷 Foto</button><button class="btn sec peq acao">＋ Ação</button></div>
           ${fs.length ? `<div class="thumbs">${fs.map(f => `<img src="${blobURL(f.blob)}" alt="">`).join('')}</div>` : ''}
         </div>`;
@@ -297,7 +308,28 @@ async function receberFotos(files) {
   toast(`Foto salva (${novas.length})`);
   renderVisita();
   const g = await gps;
-  if (g) { for (const m of novas) { m.gps = g; await DB.putMidia(m); } if (estado.aba === 'fotos') renderVisita(); }
+  if (g) {
+    const loc = GEO.localizar(g.lat, g.lng);
+    for (const m of novas) { m.gps = g; m.local = loc; await DB.putMidia(m); }
+    if (estado.visita && estado.visita.id === v.id) { await aplicarLocal(loc, novas[0].itemId); renderVisita(); }
+  }
+}
+
+// preenche fazenda e talhão a partir do GPS, sem sobrescrever o que já foi digitado
+async function aplicarLocal(loc, itemId) {
+  const v = estado.visita; if (!v || !loc) return;
+  let mudou = false;
+  if (!v.fazenda && loc.fazenda) { v.fazenda = loc.fazenda; mudou = true; estado.anterior = await visitaAnterior(v); }
+  const it = itemId && v.checklist.find(i => i.id === itemId);
+  if (it && !it.talhao.trim() && loc.tipo === 'talhao' && loc.fazenda === v.fazenda) { it.talhao = loc.talhao; mudou = true; }
+  if (mudou) await salvarAgora();
+}
+
+// fazendas indicadas pelo GPS que não batem com a fazenda da visita
+function divergencias(v) {
+  const locs = estado.midias.filter(m => m.local && m.local.fazenda).map(m => m.local.fazenda);
+  if (v.gpsLocal && v.gpsLocal.fazenda) locs.push(v.gpsLocal.fazenda);
+  return [...new Set(locs.filter(f => v.fazenda && f !== v.fazenda))];
 }
 $('#inFoto').onchange = e => receberFotos([...e.target.files]);
 $('#inFotoGaleria').onchange = e => receberFotos([...e.target.files]);
@@ -316,7 +348,7 @@ function abaFotos(c, v) {
       <img src="${blobURL(f.blob)}" alt="Foto ${n + 1}">
       <div><input type="text" class="leg" value="${esc(f.legenda)}" placeholder="Legenda da foto ${n + 1}">
       <select class="it">${opcoes(f.itemId)}</select>
-      <div class="mini">${fmtTs(f.takenAt)}${f.gps ? ` · ${f.gps.lat}, ${f.gps.lng}` : ' · sem GPS'}</div>
+      <div class="mini">${fmtTs(f.takenAt)}${f.gps ? ` · ${f.local ? '<b>' + esc((f.local.fazenda && f.local.fazenda !== v.fazenda ? f.local.fazenda + ' – ' : '') + f.local.texto) + '</b> · ' : ''}${f.gps.lat}, ${f.gps.lng}` : ' · sem GPS'}</div>
       <button class="lixo del">Excluir foto</button></div></div>`).join('') : '<div class="vazio">Nenhuma foto. Use o botão acima ou o 📷 de cada item do checklist.</div>'}</div>`;
   $('#bCam').onclick = () => tirarFoto('');
   $('#bGal').onclick = () => { itemDaFoto = ''; $('#inFotoGaleria').value = ''; $('#inFotoGaleria').click(); };

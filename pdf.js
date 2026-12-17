@@ -62,7 +62,8 @@ async function gerarPDF(v, midias, responsavel) {
     ['Objetivo', v.objetivo.trim() || NI]
   ];
   if (v.talhao.trim()) infos.push(['Talhão / setor', v.talhao.trim()]);
-  if (v.gps) infos.push(['Localização', `${v.gps.lat}, ${v.gps.lng}`]);
+  const locTxt = l => !l ? '' : (l.fazenda && l.fazenda !== v.fazenda ? `${l.fazenda} – ` : '') + l.texto + (l.fazenda && v.fazenda && l.fazenda !== v.fazenda ? ' [confirmar fazenda]' : '');
+  if (v.gps) infos.push(['Localização', `${v.gps.lat}, ${v.gps.lng}${v.gpsLocal ? ' · ' + locTxt(v.gpsLocal) : ''}`]);
   doc.autoTable({ ...tabelaBase, startY: y, body: infos, theme: 'plain',
     styles: { ...tabelaBase.styles, fontSize: 10, cellPadding: 1.6 },
     columnStyles: { 0: { fontStyle: 'bold', textColor: ESCURO, cellWidth: 32 } } });
@@ -74,6 +75,7 @@ async function gerarPDF(v, midias, responsavel) {
   const atencao = avaliados.filter(i => i.status !== 'ok').sort((a, b) => ordem[a.status] - ordem[b.status]);
   const numPA = new Map(atencao.map((i, n) => [i.id, n + 1]));
   const nomeIt = i => (i.nome && i.nome !== 'Avaliação geral') ? i.nome : i.tema;
+  const talDo = i => i.talhao.trim() || [...new Set(fotos.filter(f => f.itemId === i.id && f.local && f.local.tipo === 'talhao' && f.local.fazenda === v.fazenda).map(f => f.local.talhao))].join(', ');
   const k = { ok: 0, atencao: 0, critico: 0 }; avaliados.forEach(i => k[i.status]++);
 
   // 2. Resumo
@@ -95,7 +97,7 @@ async function gerarPDF(v, midias, responsavel) {
         return { f, w, h };
       });
       const hMax = Math.max(...par.map(p => p.h));
-      espaco(hMax + 13);
+      espaco(hMax + 16);
       par.forEach((p, j) => {
         const x0 = M + j * (bw + gap);
         doc.addImage(p.f._url, 'JPEG', x0 + (bw - p.w) / 2, y, p.w, p.h);
@@ -103,9 +105,11 @@ async function gerarPDF(v, midias, responsavel) {
         const leg = doc.splitTextToSize(`Foto ${fotoNum.get(p.f.id)}${p.f.legenda ? ' – ' + p.f.legenda : ''}`, bw)[0];
         doc.text(leg, x0, y + hMax + 4);
         doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...CINZA);
-        doc.text(`${fTs(p.f.takenAt)}${p.f.gps ? `  ·  GPS ${p.f.gps.lat}, ${p.f.gps.lng}` : ''}`, x0, y + hMax + 8);
+        const loc = p.f.local ? `  ·  ${locTxt(p.f.local)}` : '';
+        const l2 = doc.splitTextToSize(`${fTs(p.f.takenAt)}${loc}${p.f.gps ? `  ·  GPS ${p.f.gps.lat}, ${p.f.gps.lng}` : ''}`, bw);
+        doc.text(l2.slice(0, 2), x0, y + hMax + 8);
       });
-      y += hMax + 12;
+      y += hMax + 15;
     }
   };
   const blocos = temasUsados.map(t => {
@@ -130,7 +134,7 @@ async function gerarPDF(v, midias, responsavel) {
           doc.setTextColor(255); doc.text(lbl, x + 2, y + 3.6);
           x += lw + 2.5;
         }
-        const tal = i.talhao.trim() ? ` (${i.talhao.trim()})` : '';
+        const tal = talDo(i) ? ` (${talDo(i)})` : '';
         const n = numPA.get(i.id);
         const corpo = n ? `${nomeIt(i)}${tal} — ver ponto de atenção ${n}.` : `${nomeIt(i)}${tal}${i.obs.trim() ? ': ' + i.obs.trim() : ''}`;
         texto(corpo, { x, w: CW - (x - M), gap: 1.8 });
@@ -145,7 +149,7 @@ async function gerarPDF(v, midias, responsavel) {
     titulo('Pontos de atenção', 34);
     doc.autoTable({ ...tabelaBase, startY: y,
       head: [['Nº', 'Item', 'Descrição', 'Criticidade']],
-      body: atencao.map((i, n) => [n + 1, [nomeIt(i), nomeIt(i) === i.tema ? '' : i.tema, i.talhao.trim()].filter(Boolean).join('\n'), i.obs.trim() || '[confirmar]', i.status === 'critico' ? 'Alta' : 'Média']),
+      body: atencao.map((i, n) => [n + 1, [nomeIt(i), nomeIt(i) === i.tema ? '' : i.tema, talDo(i)].filter(Boolean).join('\n'), i.obs.trim() || '[confirmar]', i.status === 'critico' ? 'Alta' : 'Média']),
       columnStyles: { 0: { cellWidth: 10, halign: 'center' }, 1: { cellWidth: 48, fontStyle: 'bold' }, 3: { cellWidth: 24, fontStyle: 'bold' } },
       didParseCell: d => { if (d.section === 'body' && d.column.index === 3) d.cell.styles.textColor = d.cell.raw === 'Alta' ? COR.critico : COR.atencao; } });
     y = doc.lastAutoTable.finalY + 3;

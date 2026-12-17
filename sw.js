@@ -1,10 +1,10 @@
 // Service worker – deixa o app funcionando offline.
 // Ao publicar uma versão nova, aumente o número abaixo (v1 -> v2...).
-const CACHE = 'visitas-v1';
+const CACHE = 'visitas-v2';
 const ARQUIVOS = [
   './', './index.html', './styles.css', './db.js', './pdf.js', './app.js',
   './manifest.webmanifest', './logo.jpg', './icon-180.png', './icon-192.png', './icon-512.png',
-  './lib/jspdf.umd.min.js', './lib/jspdf.plugin.autotable.min.js'
+  './talhoes.js', './geo.js', './jspdf.umd.min.js', './jspdf.plugin.autotable.min.js'
 ];
 
 self.addEventListener('install', e => {
