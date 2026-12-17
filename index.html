@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Visitas Técnicas</title>
+<meta name="theme-color" content="#1E3638">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Visitas">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <button id="btnVoltar" class="icon-btn hidden" aria-label="Voltar">‹</button>
+  <img src="logo.jpg" alt="" class="toplogo">
+  <div class="toptitle" id="topTitle">Visitas Técnicas</div>
+  <div id="statusPill" class="pill">● salvo no aparelho</div>
+</header>
+
+<main id="app"></main>
+
+<input type="file" id="inFoto" accept="image/*" capture="environment" hidden>
+<input type="file" id="inFotoGaleria" accept="image/*" multiple hidden>
+<input type="file" id="inImport" accept=".json,application/json" hidden>
+<div id="toast" class="toast hidden"></div>
+
+<script src="lib/jspdf.umd.min.js"></script>
+<script src="lib/jspdf.plugin.autotable.min.js"></script>
+<script src="db.js"></script>
+<script src="pdf.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
